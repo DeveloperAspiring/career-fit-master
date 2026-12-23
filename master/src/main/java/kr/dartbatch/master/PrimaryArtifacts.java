@@ -108,7 +108,7 @@ public final class PrimaryArtifacts implements Storage {
                 folder.toString(),input.fingerprint()).redirectError(ProcessBuilder.Redirect.DISCARD)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD);
         command.environment().keySet().removeIf(k -> k.startsWith("PRIMARY_") || k.startsWith("STRATA_")
-                || k.startsWith("TRIAL_") || k.equals("DART_API_KEY") || k.equals("MYSQL_PWD"));
+                || k.startsWith("TRIAL_") || k.startsWith("DART_DB_") || k.equals("DART_API_KEY") || k.equals("MYSQL_PWD"));
         var child = command.start();
         try {
             if (!child.waitFor(120,TimeUnit.SECONDS)) throw new IOException("CHECK_TIMEOUT");

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(os.environ["ProgramFiles"]) / "MySQL/MySQL Server 8.0/bin"
 
 
-def run(root, env):
+def run(root, env, network_trial=None):
     with tempfile.TemporaryDirectory(prefix="mysql-", dir=root) as tmp:
         home = Path(tmp)
         data = home/"data"
@@ -57,6 +57,8 @@ def run(root, env):
             sp.run([BIN/"mysql.exe", *args, "--default-character-set=utf8mb4", name],
                    env=client, input=(ROOT/"database/schema.sql").read_bytes(), check=True, timeout=90)
             print("temporary MySQL ready", flush=True)
+            if network_trial is not None:
+                return network_trial(name, port, password)
             sp.run([str(ROOT/"mvnw.cmd"), "-o", "-B", "-ntp", "-pl", "master", "-am", "test",
                     "-Dtest=IsolatedMysqlIT", "-Dsurefire.failIfNoSpecifiedTests=false", "-q"],
                    cwd=ROOT, check=True, timeout=3300 if env.get("TRIAL_MODE")=="secondary" else 1200,

@@ -208,6 +208,28 @@ public final class PrimaryDispatcher {
         store.audit(next, attempt, receipt, now, reason, task.status(), next.status(), true);
     }
 
+    /** The single active TLS session owns this stage-specific installation. Never undo CP3. */
+    void disconnected(long workerId, PrimaryMessage expected) {
+        var candidate=store.active(workerId);
+        if(candidate==null || (expected!=null && (candidate.task()!=id(expected,"taskId")
+                || candidate.attempt()!=id(expected,"attemptId")))) return;
+        store.atomic(()->{
+            var ctx=lock(candidate);
+            var now=store.now();
+            if(ctx.live() && ctx.attempt().worker()==workerId && !reap(ctx,now))
+                finish(ctx,now,null,"TIMED_OUT","LINK_LOST",false);
+            return null;
+        });
+    }
+
+    boolean stillOwned(PrimaryMessage job) {
+        return store.atomic(()->{
+            var ctx=lock(new Candidate(id(job,"taskId"),id(job,"attemptId")));
+            return ctx.live() && ctx.attempt().worker()==id(job,"workerId")
+                    && ctx.attempt().epoch()==id(job,"leaseEpoch") && !reap(ctx,store.now());
+        });
+    }
+
     public int scan(int limit) {
         if (limit < 1 || limit > 1000) throw new IllegalArgumentException("INVALID_SCAN_LIMIT");
         int count = 0;

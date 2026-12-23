@@ -2,7 +2,118 @@
 
 MySQL에서 원문·선행 결과의 효력을 확인해 1차와 2차 작업을 각각 배정한다. 마스터가 임대 회수, CP2 재개, CP3 후보 검증, CP4 채택과 종속 결과 차단을 관리한다.
 
-## 빌드와 기동 확인
+## 세 PC에서 상시 실행하기
+
+마스터 PC만 MySQL과 인증서 개인키를 보유한다. 1차와 2차는 마스터의 TLS 포트로 각각 접속해 작업을 기다린다. 두 슬레이브 사이의 연결이나 공유 드라이브는 필요 없다. 각 명령은 Windows PowerShell에서 실행한다. 모든 PC의 시각을 동기화한다.
+
+| PC | 준비 | 상시 실행 명령 |
+|---|---|---|
+| A 공통 마스터 | JDK 21, Git, Python 3.12 x64, MySQL 8.0 | `.\.venv\Scripts\python.exe -B -u scripts/network.py serve` |
+| B 1차 | [1차 저장소](https://github.com/DeveloperAspiring/career-fit-first-stage-preprocessing), Python 3.12, primary.json | `python -B -u network_worker.py` |
+| C 2차 | [2차 저장소](https://github.com/DeveloperAspiring/career-fit-second-stage-preprocessing), CUDA 환경과 모델, secondary.json | `.\.venv\Scripts\python.exe -B -u network_worker.py --models .\models` |
+
+### A. 최초 설치 및 접속 파일 발급
+
+아래 명령으로 이 저장소를 설치한다. 기존 복제본은 저장소 루트에서 `git pull --ff-only`, `git submodule update --init --recursive` 후 빌드한다. 마스터는 파일 검증에 두 서브모듈을 사용한다. 마스터 PC에는 AI 가중치가 필요 없다.
+
+```powershell
+git clone --recurse-submodules https://github.com/DeveloperAspiring/career-fit-master.git
+Set-Location career-fit-master
+java -version
+javac -version
+python --version
+.\mvnw.cmd -B -ntp clean verify
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .\slave\secondary
+$masterIP = Read-Host "슬레이브에서 접근할 수 있는 이 PC의 고정 IPv4"
+.\.venv\Scripts\python.exe -B scripts/network.py init --host $masterIP --port 9443
+```
+
+- `keytool`이 JDK PATH에 있어야 한다. 예를 들어 PC A가 `192.168.0.10`이면 이 주소를 입력한다. `127.0.0.1`은 한 PC 시험 전용이다. 사설망 또는 VPN에서 B와 C의 IP만 A의 TCP 9443에 접근하도록 방화벽을 설정한다. 외부에 MySQL을 개방할 필요가 없다.
+- `.credentials\network\primary.json`은 B에, `.credentials\network\secondary.json`은 C에 따로 전달한다. 각 PC 저장소 루트에서 `New-Item -ItemType Directory -Force .credentials`로 폴더를 만든 뒤 받은 파일을 그곳에 둔다. 해당 계정만 읽을 수 있도록 보호한다. 파일에는 인증키가 있으므로 Git이나 메신저로 전달하지 않는다. `server.p12`와 `server.json`은 PC A 밖으로 복사하지 않는다.
+- `init`은 기존 폴더를 덮어쓰지 않는다. 설치 완료 후 아래의 시험용 또는 지속 운영용 명령 중 하나만 사용한다.
+
+### B. 첫 연결 확인용 마스터 실행
+
+먼저 PC A에서 다음 명령을 실행한다. 기본 위치 `%ProgramFiles%\MySQL\MySQL Server 8.0\bin`에 MySQL이 있어야 한다. 설치된 운영 데이터와 분리한 임시 DB에서 합성 공시 한 건을 준비한다. `demo`도 Ctrl+C 전까지 연결을 받는다. 종료하면 시험 DB는 제거되며 다음 실행은 새 시험이다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -u scripts/network.py demo
+```
+
+`LISTENING`이 나오면 B와 C에서 각자 다음 명령을 실행한다. 연결 순서는 자유롭다. 이미 실행한 슬레이브도 자동 재접속한다.
+
+**PC B · 1차 저장소 루트**
+
+```powershell
+python -B -u network_worker.py --config .\.credentials\primary.json
+```
+
+**PC C · 2차 저장소 루트**
+
+[2차 README](https://github.com/DeveloperAspiring/career-fit-second-stage-preprocessing#readme)의 모델 다운로드까지 마친 뒤 실행한다. `Get-ChildItem`은 예제 결과를 읽는 명령이다. 아래 명령이 네트워크 대기를 시작한다.
+
+```powershell
+.\.venv\Scripts\python.exe -B -u network_worker.py --config .\.credentials\secondary.json --models .\models
+```
+
+두 창의 `ONLINE`과 `WAITING`을 확인한다. 작업이 이미 있으면 바로 `ASSIGN`이 표시된다. A에서 `PRIMARY CP4 ADOPTED` → `SECONDARY READY` → `SECONDARY CP4 ADOPTED`를 확인한다. 작업자는 제출 후 다시 대기한다. 시험용 1차 문단은 모델 판정이 필요 없는 입력이다. C에서 실제 모델을 실행한다. 해당 작업이 끝나면 세 창에서 Ctrl+C로 시험을 종료할 수 있다.
+
+### C. 지속 운영용 마스터 실행
+
+1. PC A에 [기존 스키마](database/schema.sql)가 준비된 전용 MySQL 8.0 DB와 서비스 계정이 필요하다. 접속은 A의 `127.0.0.1`로 제한된다. 마스터가 시작하면서 DDL이나 시험 데이터를 적용하지 않는다. DB와 `runs\network`의 바인딩·검증 보관소는 함께 보존한다. 동일 DB에 마스터 한 대만 실행한다.
+2. 시험용 계정과 별도로 운영 전용 인증 파일을 발급한다. 다른 폴더를 쓸 때는 `scripts/network.py --config .credentials\production init --host <IP>`처럼 하위 명령 앞에 `--config`를 지정한다. `serve`에도 같은 옵션을 쓰고 B와 C에 새 파일을 배포한다.
+3. A의 저장소 루트에서 아래 명령을 실행한다. 예시는 기본 인증 폴더를 사용한다. 비밀번호는 콘솔 기록에 남기지 않는다.
+
+```powershell
+$env:DART_DB_NAME = Read-Host "MySQL DB 이름"
+$env:DART_DB_PORT = "3306"
+$env:DART_DB_USER = Read-Host "MySQL 계정"
+$env:DART_DB_PASSWORD = [System.Net.NetworkCredential]::new("", (Read-Host "MySQL 암호" -AsSecureString)).Password
+try {
+    .\.venv\Scripts\python.exe -B -u scripts/network.py serve
+} finally {
+    Remove-Item Env:DART_DB_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+4. B와 C의 실행 명령은 위와 같다. 실제 공시에서 Qwen 검토가 필요하면 B의 [로컬 Qwen 설정](https://github.com/DeveloperAspiring/career-fit-first-stage-preprocessing#readme)을 먼저 완료한다. C에서 `--models`는 다운로드한 모델 루트를 가리킨다.
+5. `serve`는 기존 DB의 대기 작업과 승인된 신규 바인딩을 처리한다. OpenDART 수집기를 시작하거나 데이터 사용 권한을 부여하지 않는다. A의 별도 PowerShell 창에서 다음 절에 따라 신규 작업을 요청한다.
+
+### 승인된 작업 등록
+
+- 1차 입력은 `runs\network\bindings\<UUID>\` 아래에 준비한다. 필수 파일은 `manifest.json`, `source.zip`, `rules.json`이다. 선행 참조가 있으면 `prior.json`과 `first.json` 중 명세가 가리키는 파일도 넣는다. [입력 생성 예시](slave/primary/test_worker.py)의 `binding` 및 [입력 검증](slave/primary/worker.py)의 `fingerprint`를 참조한다. 등록한 폴더를 수정하지 않는다.
+- DB의 `dart_report`, `dart_document_version`에 현행 원문과 유효한 사용권이 있어야 한다. `manifest.json`의 법인·내용 지문·버전·권한 버전·배포 ID·규칙 지문이 DB와 일치해야 한다. 신규 작업에는 `dart_rule_release`의 ACTIVE 배포본이 필요하다. 2차 자동 생성에는 양 단계 권한, 유효한 1차 채택본, 시작 시 출력되는 `SECONDARY_PROFILE`과 일치하는 SECONDARY 배포본이 필요하다. 권한·배포 등록은 운영 승인 절차에서 수행한다.
+- 준비가 끝나면 PC A에서 아래 명령으로 UUID를 전달한다. DB의 READY 작업은 다시 등록할 필요가 없다.
+
+```powershell
+$id = Read-Host "승인된 바인딩 폴더 UUID"
+.\.venv\Scripts\python.exe -B scripts/network.py enqueue $id
+```
+
+등록 표시는 `queue`에서 DB 준비가 끝난 후 `queued`로 이동한다. `QUEUE_BLOCKED`는 입력·권한·배포 정보를 확인한다. `SECONDARY_RELEASE_REQUIRED`는 2차 프로필의 승인 여부를 확인한다. 마스터가 1차 CP4와 권한을 다시 확인한 뒤 2차를 배정한다. 결과는 `dart_refinement_result`와 `runs\network\vault` 및 `runs\network\secondary\vault`에서 확인한다. 의미 검토와 사용자 공개는 별도 절차다.
+
+### 재접속 및 유지 관리
+
+- 대기 중 3초 간격으로 작업을 요청한다. 작업 중 5초마다 연결과 작업 권한을 확인한다. DB 생존 신호는 약 10초 주기로 갱신한다. 서버는 무응답 연결을 60초 후 종료한다. 작업자는 재연결 간격을 1초에서 최대 30초까지 늘린다.
+- 연결이 끊긴 ASSIGNED·EXECUTING 임대는 `LINK_LOST`로 회수한다. 새 작업은 최대 3회 실패 후 HELD로 보류한다. 검증된 CP2가 있으면 재사용한다. CP3 접수 이후에는 마스터가 검증을 계속한다. 파일 한도는 개별 256MiB, 합계 512MiB, 2차 결과 한 건은 64MiB다.
+- `RECONNECT`가 반복되면 IP·포트, 각 PC의 시각, 중복 실행, 역할별 인증 파일 및 `dart_worker_node`를 확인한다. 생존 신호가 90초 지나면 SUSPECT, 추가 24시간 후 ISOLATED가 된다. 권한을 검토한 후 해당 노드만 교체하려면 마스터와 해당 슬레이브를 중지하고 `.\.venv\Scripts\python.exe -B scripts/network.py rotate PRIMARY` 또는 `rotate SECONDARY`를 실행한다. 발급된 해당 JSON을 다시 전달하고 재기동한다. 인증서는 365일간 유효하다. 만료 전 또는 IP 변경 시 새 인증 폴더에 `init`을 실행하고 양쪽 파일을 교체한다.
+- 프로그램은 창을 닫거나 PC를 종료할 때까지 동작한다. `serve`는 Java 프로세스가 비정상 종료하면 15초 후 재시작한다. 재부팅 자동 시작이 필요하면 각 PC의 작업 스케줄러에서 해당 계정으로 부팅 시 실행, 실패 시 재시작, 실행 시간 제한 해제, 중복 실행 방지를 설정한다. 시작 위치는 저장소 루트다. A의 서비스 계정에는 비밀 관리 도구로 DB 환경 변수를 주입한다. DB 비밀번호를 실행 인수에 쓰지 않는다.
+- 작업 로그와 보관소의 디스크 사용량, 인증서 만료, HELD 건수를 모니터링한다. DB가 참조 중인 보관소 파일은 삭제하지 않는다. 두 저장소의 코드가 바뀌면 고정된 버전과 맞추고 `scripts/network.py profile`로 프로필을 다시 산출해 승인받은 뒤 마스터를 재시작한다.
+
+### 한 PC에서 네트워크 통합 시험 재현
+
+마스터의 빌드를 완료하고 2차 AI 가상환경과 모델을 준비한다. 아래 예시는 마스터와 2차 저장소가 형제 폴더일 때 사용한다. 별도 프로세스와 전용 임시 MySQL, 루프백 TLS 포트를 사용한다. `--fault`를 넣으면 1차 CP2 승인 직후 자식 프로세스를 종료해 재배정과 재개까지 검증한다.
+
+```powershell
+python -B scripts/check-link.py
+$ai = "..\career-fit-second-stage-preprocessing\.venv\Scripts\python.exe"
+& $ai -B scripts/check-network.py --models ..\career-fit-second-stage-preprocessing\models --fault
+```
+
+`SECONDARY CP4 ADOPTED`, `RESTART and idle heartbeat OK`, `temporary MySQL stopped` 및 종료 코드 0을 확인한다. 실제 PC 사이의 방화벽·라우팅은 위 세 PC 절차로 따로 확인한다.
+
+## 기존 단일 PC 빌드와 기동 확인
 
 Windows PowerShell, Git, JDK 21, Python 3.12가 필요하다. `java`, `javac`, `python`을 PATH에서 실행할 수 있어야 한다. 첫 빌드에는 Maven Central 연결이 필요하다. 두 슬레이브를 고정된 버전으로 가져오도록 서브모듈을 포함해 복제한다.
 

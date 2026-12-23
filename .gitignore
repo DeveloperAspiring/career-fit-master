@@ -29,3 +29,10 @@ state/
 .venv*/
 
 .venv-master/
+
+# Per-machine TLS material and bearer credentials
+*.p12
+server.json
+primary.json
+secondary.json
+*.json.*.new

@@ -31,11 +31,16 @@ public final class SecondaryMaster {
 
     public SecondaryMaster(DataSource source,WorkerAuth auth,PrimaryDispatcher.Timing timing,
                            Checkpoints.Policy policy,Runtime runtime,Duration ttl) {
+        this(source,auth,timing,policy,runtime,ttl,ttl);
+    }
+
+    SecondaryMaster(DataSource source,WorkerAuth auth,PrimaryDispatcher.Timing timing,
+                    Checkpoints.Policy policy,Runtime runtime,Duration ttl,Duration grace) {
         first=new JdbcDispatchStore(source);
         db=new JdbcDispatchStore(source,Stage.SECONDARY);
         primary=new ResultAccess(source);
         secondary=new ResultAccess(source,Stage.SECONDARY);
-        workers=new WorkerRegistry(db,auth,ttl,ttl);
+        workers=new WorkerRegistry(db,auth,ttl,grace);
         artifacts=new SecondaryArtifacts(runtime,db);
         dispatcher=new PrimaryDispatcher(db,auth,timing,new Checkpoints.Config(policy,artifacts));
         recovery=new Recovery(dispatcher,Set.of());
@@ -77,6 +82,7 @@ public final class SecondaryMaster {
                 """,Long.class,after,limit);
     }
 
+    PrimaryDispatcher networkDispatcher() { return dispatcher; }
     public WorkerRegistry workers() { return workers; }
     public Optional<ResultAccess.Snapshot> current(long task) { return secondary.current(task); }
     public int sweep(int limit,String destination) {
