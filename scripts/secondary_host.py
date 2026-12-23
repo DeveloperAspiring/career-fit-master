@@ -129,13 +129,17 @@ def worker(store, frame, config, output):
         from stub_backend import Scripted
         backend = Scripted()
     else:
-        from secondary_local import local_backend
         class LazyBackend:
             loaded = None
 
             def __getattr__(self, name):
                 if self.loaded is None:
-                    self.loaded = local_backend(Path(config[0]), Path(config[1]), home)
+                    if config[0] == "bundled":
+                        from secondary_ai.runtime import local_backend
+                        self.loaded = local_backend(Path(config[1]), home)
+                    else:
+                        from secondary_local import local_backend
+                        self.loaded = local_backend(Path(config[0]), Path(config[1]), home)
                 return getattr(self.loaded, name)
 
         backend = LazyBackend()
@@ -159,8 +163,28 @@ def worker(store, frame, config, output):
 
 
 class PublishedStore(Store):
-    """Simultaneous projections can briefly contend on a Windows rename."""
+    """Guard Windows path validation and rename together across CP0 producers."""
     def put(self, name, raw):
+        if os.name != "nt":
+            return self.publish(name, raw)
+        import msvcrt
+        import time
+        # Private, fixed lock file. Close releases the byte lock even on worker death.
+        # Keep the expensive primary replay and all model calls outside this section.
+        with (self.root / ".publish.lock").open("a+b") as lock:
+            deadline = time.monotonic() + 10
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.01)
+            return self.publish(name, raw)
+
+    def publish(self, name, raw):
         import time
         for attempt in range(5):
             try:
@@ -202,5 +226,9 @@ if __name__ == "__main__":
         print(type(error).__name__, error.errno, flush=True)
         sys.exit(3)
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
-        print(type(error).__name__, file=sys.stderr)
+        # Report only code locations. Keep document content and local paths private.
+        import traceback
+        frames = traceback.extract_tb(error.__traceback__)
+        location = frames[-2] if isinstance(error, Fault) and len(frames) > 1 else frames[-1]
+        print(type(error).__name__, Path(location.filename).stem, location.lineno, flush=True)
         sys.exit(2)

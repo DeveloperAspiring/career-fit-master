@@ -44,7 +44,11 @@ final class SecondaryArtifacts implements Storage {
             try {
                 try(var out=child.getOutputStream()) { out.write(JSON.writeValueAsBytes(data)); }
                 if(!child.waitFor(150,TimeUnit.SECONDS)) throw new IOException("HOST_TIMEOUT");
-                if(child.exitValue()==2) throw new IllegalArgumentException("INVALID_SECONDARY_"+operation);
+                if(child.exitValue()==2) {
+                    String code=new String(child.getInputStream().readNBytes(96),StandardCharsets.US_ASCII).strip();
+                    String location=code.matches("[A-Za-z]+ [A-Za-z_]+ [0-9]+")?" "+code:"";
+                    throw new IllegalArgumentException("INVALID_SECONDARY_"+operation+location);
+                }
                 if(child.exitValue()==3) {
                     String code=new String(child.getInputStream().readNBytes(64),StandardCharsets.US_ASCII).strip();
                     if(code.matches("[A-Za-z]+ [0-9]+")) throw new IOException(operation+" "+code);

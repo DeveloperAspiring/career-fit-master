@@ -40,8 +40,18 @@ python -B scripts/isolated-mysql.py --synthetic
 
 시험용 데이터 디렉터리와 임의의 루프백 포트에 전용 MySQL을 만들고 [DDL](database/schema.sql)을 적용한다. 1차 CP4 채택을 확인한 뒤 서버를 정리한다. 종료 코드 0과 새 `runs/trial-…/snapshot.json`을 함께 확인한다. 운영 DB에 접속하지 않는다.
 
+## 2차 실모델과 CP4 연동
+
+[2차 README](slave/secondary/README.md)의 1~2절에서 CUDA 환경을 설치하고 모델을 받는다. 이 마스터를 이미 복제했다면 `slave/secondary`에서 설치를 진행해도 된다. 2차 폴더에서 설정한 `$py`와 `$models`는 절대 경로다. 같은 PowerShell에서 마스터 루트로 돌아와 위 Maven 빌드와 MySQL 설치를 확인한 뒤 실행한다.
+
+```powershell
+& $py -B scripts/check-bundled-ai.py --models $models
+```
+
+[인수 시험](scripts/check-bundled-ai.py)은 합성 1차 입력과 실제 2차 모델을 사용한다. `SecondaryMaster.runBundled`가 서브모듈의 로컬 AI 런타임을 실행한다. 별도 연구용 폴더나 외부 AI 서비스가 필요 없다. `SECONDARY CP4 ADOPTED`와 `runs/trial-…/secondary-check.json`의 `runtime=bundled`, `live=true`, `adopted`를 확인한다. 이 경로에서도 작업 배정과 최종 채택은 임시 MySQL을 사용하는 마스터가 담당한다. 가중치 전체 검증과 GPU 로딩 시간이 필요하다.
+
 ## 실제 서비스와의 경계
 
 - [OpenDART 수집기](https://github.com/DeveloperAspiring/career-fit-batch-api)는 원문과 취득 상태를 파일로 저장한다. 공시 사용 권한과 유효한 규칙 배포본을 확인한 뒤 정제 입력을 준비한다.
 - [1차](slave/primary)와 [2차](slave/secondary)는 표준 입출력으로 연결된다. [마스터 계약](specs/002-database-schema/contracts/master.md)에 따라 슬레이브가 DB에 직접 쓰지 않는다.
-- [실모델 인수 스크립트](scripts/check-live-recovery.py)는 전용 Strata, 로컬 Qwen과 Gemma 가중치, Memorilla 실험실 어댑터, 승인한 프로필 및 수집본이 필요하다. 이들은 저장소에 포함되지 않는다. 격리 시험의 사용권은 실제 제공용 권한으로 사용할 수 없다.
+- 기존 [1·2차 동시 장애 복구 시험](scripts/check-live-recovery.py)는 전용 Strata, 로컬 Qwen과 Gemma 가중치, Memorilla 실험실 어댑터, 승인한 프로필 및 수집본이 필요하다. 이들은 저장소에 포함되지 않는다. 격리 시험의 사용권은 실제 제공용 권한으로 사용할 수 없다.

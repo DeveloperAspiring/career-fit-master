@@ -131,6 +131,12 @@ public final class SecondaryMaster {
         });
     }
 
+    /** Supervise the offline runtime packaged with the pinned secondary worker. */
+    public PrimaryMessage runBundled(UUID key,byte[] token,PrimaryMessage job,Path models)
+            throws IOException,InterruptedException {
+        return supervise(key,token,job,List.of("bundled",models.toAbsolutePath().toString()));
+    }
+
     public PrimaryMessage runLocal(UUID key,byte[] token,PrimaryMessage job,Path lab,Path models)
             throws IOException,InterruptedException {
         return supervise(key,token,job,List.of(lab.toAbsolutePath().toString(),models.toAbsolutePath().toString()));

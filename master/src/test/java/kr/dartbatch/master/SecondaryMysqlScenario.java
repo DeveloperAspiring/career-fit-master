@@ -98,7 +98,8 @@ final class SecondaryMysqlScenario {
         var worker=master.workers().register(key,token).id();
         var access=new ResultAccess(source);
         var scenario=System.getenv("SECONDARY_CASE");
-        var lab=Path.of(System.getenv("SECONDARY_LAB"));
+        boolean bundled="1".equals(System.getenv("SECONDARY_BUNDLED"));
+        var lab=bundled?null:Path.of(System.getenv("SECONDARY_LAB"));
         boolean live="1".equals(System.getenv("SECONDARY_LIVE"));
         Callable<Long> prepare=()->master.prepare(first,2,"v1",profile,3);
         assertThatThrownBy(prepare::call).hasMessage("INPUT_BLOCKED");
@@ -124,6 +125,11 @@ final class SecondaryMysqlScenario {
         var evidence=new TreeMap<String,Object>();
         evidence.put("case",scenario);
         evidence.put("live",live);
+        if(bundled) {
+            assertThat(live).isTrue();
+            assertThat(scenario).isEqualTo("accept");
+            evidence.put("runtime","bundled");
+        }
         evidence.put("parent",parent.result());
         evidence.put("task",task);
         if(full) {
@@ -210,7 +216,8 @@ final class SecondaryMysqlScenario {
             assertThat(access.current(first)).contains(parent);
             evidence.put("late","STALE");
         } else {
-            var submit=live?master.runLocal(key,token,job,lab,Path.of(System.getenv("SECONDARY_MODELS")))
+            var submit=bundled?master.runBundled(key,token,job,Path.of(System.getenv("SECONDARY_MODELS")))
+                    :live?master.runLocal(key,token,job,lab,Path.of(System.getenv("SECONDARY_MODELS")))
                     :master.supervise(key,token,job,List.of("fixture"));
             assertThat(submit.kind()).as("worker error %s",submit.fields().get("errorCode"))
                     .isEqualTo(PrimaryMessage.Kind.SUBMIT);

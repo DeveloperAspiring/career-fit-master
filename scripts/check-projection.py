@@ -1,5 +1,8 @@
 """Exercise a real CP3 producer and the separate 019 reader. Only temporary synthetic inputs."""
 import sys
+import json
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import runpy
 from pathlib import Path
@@ -70,6 +73,22 @@ class ProjectionTest(TestCase):
             store = Store(root)
             profile = dict.fromkeys(PROFILE, "f"*64)
             sealed = project(store, job, snapshot, inputs, vault, profile)
+            # Concurrent master processes must converge on a single immutable CP0.
+            copytree(vault, root/"vault"/artifact)
+            (root/"secondary").mkdir()
+            request = json.dumps(dict(current=snapshot, binding=inputs.name, release="2",
+                                      policy="v1", profile=profile)).encode()
+
+            def publish(_):
+                return subprocess.check_output(
+                    [sys.executable, "-E", "-s", "-B", str(ROOT/"scripts/secondary_host.py"),
+                     "seal", str(ROOT/"slave/secondary/src"), str(root)], input=request
+                ).decode().strip()
+
+            with ThreadPoolExecutor(4) as pool:
+                self.assertEqual(list(pool.map(publish, range(4))), [sealed["input_hash"]]*4)
+            plan = root/"secondary/plans"/(sealed["input_hash"]+".json")
+            self.assertEqual(json.loads(plan.read_bytes())["input_hash"], sealed["input_hash"])
             manifest, blocks = ingest(sealed, store.read)
             verify_projection(store, sealed, manifest, blocks)
             self.assertEqual([text[:600], text[600:], "항목 / 사과", "항목 / 배"],

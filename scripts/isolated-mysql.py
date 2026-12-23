@@ -112,12 +112,15 @@ def prepare(storage, receipt, stock, kind, period, model, weights):
     return root
 
 
-def synthetic():
+def synthetic(body=None):
     import sys
     sys.path.insert(0, str(ROOT/"slave/primary"))
     from test_worker import binding
     root = ROOT/"runs"/("trial-"+uuid4().hex)
-    binding(root)
+    if body is None:
+        binding(root)
+    else:
+        binding(root, body=body)
     path, = root.glob("bindings/*/manifest.json")
     data = json.loads(path.read_bytes())
     data["version"] = 1
