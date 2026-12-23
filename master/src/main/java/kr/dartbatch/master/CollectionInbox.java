@@ -116,7 +116,7 @@ final class CollectionInbox {
         var notice = item.path("notice");
         String stock = batch.path("issuer").path("stock").asString("");
         String name = batch.path("issuer").path("name").asString("");
-        check(stock.matches("[0-9]{6}") && !name.isBlank() && name.length() <= 512
+        check(stock.matches("[0-9A-Z]{6}") && !name.isBlank() && name.length() <= 512
                 && batch.path("request").path("source").asString("").equals("opendart")
                 && batch.path("state").asString("").equals("COMPLETE") && item.path("state").asString("").equals("ACQUIRED")
                 && item.path("archiveHash").asString("").equals(row.archive())

@@ -82,6 +82,8 @@ try {
 
 ### D. 수집기 DB 자동 감지로 상시 실행하기
 
+전체 상장사 정기공시(A)를 처리하려면 수집기 창에서 `DART_UNIVERSE=LISTED`를 선택하고 `DART_CORP_CODE`를 제거한다. 마스터의 DB 감지는 법인 수와 관계없이 동일하게 동작한다. 영숫자 종목코드와 일부 사업보고서의 특수 표기를 일관되게 검증하려면 마스터에서 `git submodule update --init --recursive`를 실행하고 1차 PC에서도 최신 버전으로 갱신한다. 이전 작업이 끝난 후 각 프로세스를 다시 시작한다.
+
 PC A에서 **C절의 실행 명령 대신** 아래 명령을 사용한다. 설치와 인증은 A절, 전용 DB와 인증 폴더는 C절과 동일하다. [수집기](https://github.com/DeveloperAspiring/career-fit-batch-api#readme)를 같은 PC의 이웃 폴더에 설치하고 수집기 창과 마스터 창을 분리한다. 수집기만 OpenDART 키를 보유한다. 슬레이브에 DB 접속 정보와 원문 폴더를 공유할 필요가 없다.
 
 1. PC A의 마스터 저장소 루트에서 실행한다. `DART_PRIMARY_MODEL`과 `DART_PRIMARY_WEIGHTS`는 B에서 실제로 쓰는 Qwen4 모델 ID와 GGUF 파일의 SHA-256이다. 아래 값은 시험에 사용한 모델 조합이다. 다른 파일이면 B에서 `(Get-FileHash -Algorithm SHA256 -LiteralPath "가중치 파일 경로").Hash.ToLowerInvariant()`로 확인한 값과 실제 모델 ID를 두 PC에 동일하게 지정한다.
