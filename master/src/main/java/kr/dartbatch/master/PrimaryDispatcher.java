@@ -267,10 +267,15 @@ public final class PrimaryDispatcher {
     }
 
     void finish(Locked ctx, Instant now, Long receipt, String state, String reason, boolean hold) {
+        finish(ctx, now, receipt, state, reason, hold, ctx.attempt().step());
+    }
+
+    private void finish(Locked ctx, Instant now, Long receipt, String state, String reason,
+                        boolean hold, String finalStep) {
         var task = ctx.task();
         if (state.equals("REVOKED") && checkpoints!=null && task.input().parent()!=null)
             checkpoints.taint(ctx.attempt(),now);
-        var stopped = ctx.attempt().stop(state);
+        var stopped = ctx.attempt().stop(state,finalStep);
         store.saveAttempt(ctx.attempt(), stopped, now, reason);
         long count = task.failures() + (state.equals("REVOKED") ? 0 : 1);
         boolean retry = !hold && count < task.input().limit();
@@ -298,6 +303,25 @@ public final class PrimaryDispatcher {
         }
         var file = artifact;
         return store.atomic(() -> decide(key,msg,file,null));
+    }
+
+    static boolean taintsCheckpoint(PrimaryMessage message) {
+        var fields = message.fields();
+        if (!fields.containsKey("errorDetail")) return "INPUT_INVALID".equals(fields.get("errorCode"));
+        return switch ((String) fields.get("errorDetail")) {
+            case "CORRUPT_INPUT", "TEXT_CHANGED", "INPUT_CHANGED", "WRONG_INPUT", "BAD_LOCATOR",
+                    "MIXED_SCOPE", "BAD_SCOPE", "BAD_BLOCK_ID", "CORRUPT_CHECKPOINT" -> true;
+            case "BAD_CHECKPOINT", "BAD_ALIASES", "BAD_CANDIDATE" -> "RESTORE".equals(fields.get("errorStep"));
+            default -> false;
+        };
+    }
+
+    static String errorReason(PrimaryMessage message) {
+        var fields = message.fields();
+        String category = (String) fields.get("errorCode");
+        return fields.containsKey("errorDetail")
+                ? category + ":" + fields.get("errorStep") + ":" + fields.get("errorDetail")
+                : category;
     }
 
     private PrimaryMessage decide(UUID key, PrimaryMessage msg, Artifact file, java.util.concurrent.atomic.AtomicReference<Input> preflight) {
@@ -332,14 +356,16 @@ public final class PrimaryDispatcher {
         }
         String decision = stale ? "STALE" : accept ? "ACCEPTED" : "REJECTED";
         String reason = !accept ? decision : msg.kind() == PrimaryMessage.Kind.ERROR
-                ? (String) msg.fields().get("errorCode") : msg.kind().name();
+                ? errorReason(msg) : msg.kind().name();
         long receipt = store.receive(a, message, msg.kind().name(),
                 new Receipt(msg.payloadHash(), decision), now, reason);
         if (accept && file != null) {
             checkpoints.receive(ctx,msg,receipt,file,now);
         } else if (accept && msg.kind() == PrimaryMessage.Kind.ERROR) {
-            if (checkpoints != null && reason.equals("INPUT_INVALID")) checkpoints.taint(a,now);
-            finish(ctx, now, receipt, "REPORTED_ERROR", reason, reason.equals("INPUT_INVALID"));
+            boolean invalid = "INPUT_INVALID".equals(msg.fields().get("errorCode"));
+            if (checkpoints != null && taintsCheckpoint(msg)) checkpoints.taint(a,now);
+            finish(ctx, now, receipt, "REPORTED_ERROR", reason, invalid,
+                    (String) msg.fields().getOrDefault("errorStep", a.step()));
         } else if (accept) {
             boolean first = msg.kind() == PrimaryMessage.Kind.ACCEPT;
             Instant end = first ? now.plus(timing.total()) : a.end();

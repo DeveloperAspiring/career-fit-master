@@ -234,3 +234,23 @@ python -B scripts/isolated-mysql.py --synthetic
 - [OpenDART 수집기](https://github.com/DeveloperAspiring/career-fit-batch-api)는 원문과 취득 상태를 파일로 저장한다. 공시 사용 권한과 유효한 규칙 배포본을 확인한 뒤 정제 입력을 준비한다.
 - [1차](slave/primary)와 [2차](slave/secondary)는 표준 입출력으로 연결된다. [마스터 계약](specs/002-database-schema/contracts/master.md)에 따라 슬레이브가 DB에 직접 쓰지 않는다.
 - 기존 [1·2차 동시 장애 복구 시험](scripts/check-live-recovery.py)는 전용 Strata, 로컬 Qwen과 Gemma 가중치, Memorilla 실험실 어댑터, 승인한 프로필 및 수집본이 필요하다. 이들은 저장소에 포함되지 않는다. 격리 시험의 사용권은 실제 제공용 권한으로 사용할 수 없다.
+
+## 2차 오류 확인과 복구
+
+새 2차 작업자를 배포하기 전에 마스터부터 갱신한다. 진행 중인 작업을 마치고 마스터의 `git submodule update --init --recursive`로 검증기 버전을 맞춘다. 기존 인증 폴더를 유지하고 기존 프로필을 백업한 후 `.\.venv\Scripts\python.exe -B scripts/network.py profile`로 프로필을 다시 만든다. 새 프로필을 D절의 절차로 승인한 뒤 마스터를 재시작하고 같은 버전의 2차 작업자를 연결한다. 변경된 프로필로 과거 작업의 입력 지문을 덮어쓰지 않는다.
+
+마스터는 이전 작업자의 단일 코드도 수신한다. 새 작업자의 ERROR는 범주·실패 단계·원인을 검증하고, 수신과 작업 상태 변경을 한 트랜잭션에 저장한다. 예를 들어 `MODEL_UNAVAILABLE:EXTRACT_6:BAD_CITATION`은 6번째 그룹의 인용 검증 실패다. 마지막 진행 보고와 실제 실패 단계가 달라도 실행의 `substep`에는 오류 보고 단계가 남는다. 원인 통계를 낼 때는 `SUBSTRING_INDEX(reason_code, ':', 1)`로 기존·신규 형식의 범주를 조회한다.
+
+```sql
+SELECT a.task_id, a.id AS attempt_id, a.lease_epoch, a.state, a.substep,
+       r.decision, r.reason_code, t.status, t.failure_count, t.next_retry_at
+FROM dart_refinement_attempt AS a
+JOIN dart_refinement_task AS t ON t.id = a.task_id
+JOIN dart_worker_receipt AS r ON r.attempt_id = a.id AND r.message_type = 'ERROR'
+WHERE a.stage = 'SECONDARY'
+ORDER BY r.id DESC LIMIT 30;
+```
+
+- 모델의 잘못된 인용, 모호한 출처, 후보 수 초과는 제한된 재생성 후에도 실패하면 `FAILED`로 기록하고 지연 후 새 임대에 재배정한다. 네트워크 기본 한도는 최초 실행 포함 3회다. 한도 소진 시 `HELD`로 전환한다.
+- 유효한 CP2가 있으면 기존 재개 검사를 통과한 경우에만 재사용한다. 손상된 재개 파일은 무효화하고 원래 입력부터 재시도한다. 원문·위치·지문이 잘못된 경우에는 자동 처리를 보류한다. 권한과 현행 1차 결과, 효력 버전을 재확인한다.
+- 기존 `INPUT_INVALID` 이력은 세부 원인을 복원할 수 없다. 보류 건은 원문과 실행 기록을 확인하고 승인된 절차로 재처리한다. 기존 결과·임대 번호나 보류 상태를 SQL로 직접 변경하지 않는다.

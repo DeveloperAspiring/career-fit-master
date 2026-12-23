@@ -13,6 +13,60 @@ class SecondaryContractTest {
     private static final PrimaryDispatcher.Input INPUT=new PrimaryDispatcher.Input("00000001",2,HASH,3,
             7,HASH,"v1",UUID.randomUUID(),HASH,3,PARENT);
 
+    @Test void structuredFailureOnlyForSecondaryAndWithinReasonColumn() {
+        var f = new HashMap<String,Object>();
+        f.put("type","ERROR");
+        f.put("stage","SECONDARY");
+        f.put("version",1L);
+        f.put("inputHash",HASH);
+        f.put("messageId",UUID.randomUUID().toString());
+        for (String key : List.of("workerId","taskId","attemptId","leaseEpoch")) f.put(key,1L);
+        f.put("errorCode","MODEL_UNAVAILABLE");
+        assertThat(PrimaryDispatcher.errorReason(PrimaryMessage.create(f,Stage.SECONDARY))).isEqualTo("MODEL_UNAVAILABLE");
+        f.put("errorDetail","BAD_CITATION");
+        assertThatThrownBy(()->PrimaryMessage.create(f,Stage.SECONDARY)).isInstanceOf(IllegalArgumentException.class);
+        f.put("errorStep","EXTRACT_6");
+        var msg = PrimaryMessage.decode(PrimaryMessage.create(f,Stage.SECONDARY).encode(),Stage.SECONDARY);
+        assertThat(PrimaryDispatcher.errorReason(msg)).isEqualTo("MODEL_UNAVAILABLE:EXTRACT_6:BAD_CITATION");
+        for(String value : List.of("EXTRACT_0","EXTRACT_1234567","EXTRACT_1\n","other")) {
+            f.put("errorStep",value);
+            assertThatThrownBy(()->PrimaryMessage.create(f,Stage.SECONDARY)).isInstanceOf(IllegalArgumentException.class);
+        }
+        f.put("errorStep","EXTRACT");
+        f.put("errorCode","INPUT_INVALID");
+        assertThatThrownBy(()->PrimaryMessage.create(f,Stage.SECONDARY)).isInstanceOf(IllegalArgumentException.class);
+        f.put("errorDetail","BAD_LOCATOR");
+        assertThat(PrimaryDispatcher.errorReason(PrimaryMessage.create(f,Stage.SECONDARY)))
+                .isEqualTo("INPUT_INVALID:EXTRACT:BAD_LOCATOR");
+        f.put("stage","PRIMARY");
+        assertThatThrownBy(()->PrimaryMessage.create(f)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void taintRequiresDamagedInputOrCorruptCheckpoint() {
+        var f = new HashMap<String,Object>();
+        f.put("version",1);
+        f.put("messageId",UUID.randomUUID().toString());
+        f.put("type","ERROR");
+        f.put("stage","SECONDARY");
+        f.put("inputHash",HASH);
+        for (String k:List.of("workerId","taskId","attemptId","leaseEpoch")) f.put(k,1L);
+        f.put("errorCode","INPUT_INVALID");
+        assertThat(PrimaryDispatcher.taintsCheckpoint(PrimaryMessage.create(f,Stage.SECONDARY))).isTrue();
+        f.put("errorStep","RESTORE");
+        for (String code:List.of("DENIED","UNSAFE_RESUME","INCOMPATIBLE_CHECKPOINT","INVALID_CONTRACT")) {
+            f.put("errorDetail",code);
+            assertThat(PrimaryDispatcher.taintsCheckpoint(PrimaryMessage.create(f,Stage.SECONDARY))).isFalse();
+        }
+        f.put("errorDetail","TEXT_CHANGED");
+        assertThat(PrimaryDispatcher.taintsCheckpoint(PrimaryMessage.create(f,Stage.SECONDARY))).isTrue();
+        f.put("errorCode","ARTIFACT_UNAVAILABLE");
+        f.put("errorDetail","CORRUPT_CHECKPOINT");
+        assertThat(PrimaryDispatcher.taintsCheckpoint(PrimaryMessage.create(f,Stage.SECONDARY))).isTrue();
+        f.put("errorCode","MODEL_UNAVAILABLE");
+        f.put("errorDetail","BAD_CITATION");
+        assertThat(PrimaryDispatcher.taintsCheckpoint(PrimaryMessage.create(f,Stage.SECONDARY))).isFalse();
+    }
+
     @Test void explicitStageAndProgressVocabulary() {
         var fields=new HashMap<String,Object>();
         fields.put("type","PROGRESS");

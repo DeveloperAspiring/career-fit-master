@@ -39,6 +39,12 @@ public final class PrimaryMessage {
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .build();
+    private static final Map<String,Set<String>> ERRORS = Map.of(
+            "MODEL_UNAVAILABLE", Set.of("TIMEOUT", "EMPTY_RESPONSE", "TRUNCATED", "BAD_VECTOR", "BAD_MASK", "BAD_MEMORY", "PROFILE_MISMATCH", "BAD_TERM", "CONTEXT_LIMIT", "BAD_CITATION", "AMBIGUOUS_SOURCE", "TOO_MANY_CLAIMS", "INVALID_USAGE"),
+            "ARTIFACT_UNAVAILABLE", Set.of("ARTIFACT_IO", "ARTIFACT_CONFLICT", "CORRUPT_CHECKPOINT", "BAD_PATH"),
+            "INPUT_INVALID", Set.of("DENIED", "CORRUPT_INPUT", "BAD_SCOPE", "BAD_LOCATOR", "MIXED_SCOPE", "TEXT_CHANGED", "INPUT_CHANGED", "WRONG_INPUT", "BAD_CHECKPOINT", "INCOMPATIBLE_CHECKPOINT", "UNSAFE_RESUME", "BAD_BLOCK_ID", "BAD_ALIASES", "BAD_CANDIDATE", "INVALID_CONTRACT"),
+            "INTERNAL", Set.of("PROCESSING_FAILED"));
+    private static final Set<String> ERROR_STEPS = Set.of("UNKNOWN", "READ_INPUT", "INPUT_READY", "RESTORE", "RESTORED", "EMBED", "EMBEDDED", "KEYWORDS", "TERMS_READY", "RETRIEVE", "GROUPS_READY", "EXTRACT", "CHECKPOINT", "SYNTHESIZE", "CITATION");
     private static final Pattern ID = Pattern.compile("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}");
     private static final Pattern HASH = Pattern.compile("[a-f0-9]{64}");
     private static final Set<String> BASE = Set.of("version", "stage", "type", "messageId",
@@ -140,9 +146,15 @@ public final class PrimaryMessage {
                 exact(kind == Kind.CHECKPOINT ? 3 : 2);
             }
             case ERROR -> {
-                require(Set.of("INPUT_INVALID", "ARTIFACT_UNAVAILABLE", "MODEL_UNAVAILABLE", "INTERNAL")
-                        .contains(string("errorCode")));
-                exact(1);
+                String category = string("errorCode");
+                require(ERRORS.containsKey(category));
+                if (fields.containsKey("errorDetail")) {
+                    require(expected == Stage.SECONDARY);
+                    require(ERRORS.get(category).contains(string("errorDetail")));
+                    String step = string("errorStep");
+                    require(ERROR_STEPS.contains(step) || step.matches("EXTRACT_[1-9][0-9]{0,5}"));
+                    exact(3);
+                } else exact(1);
             }
             case RECEIPT -> {
                 require(Set.of("ACCEPTED", "REJECTED", "STALE").contains(string("decision")));

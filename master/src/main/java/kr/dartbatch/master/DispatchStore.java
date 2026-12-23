@@ -41,9 +41,10 @@ interface DispatchStore extends WorkerStore, CheckpointStore {
         Instant deadline() {
             return accepted == null ? min(acceptBy, lease) : min(end, min(lease, due));
         }
-        Attempt stop(String reason) {
+        Attempt stop(String reason) { return stop(reason,step); }
+        Attempt stop(String reason, String finalStep) {
             return new Attempt(id, task, worker, epoch, reason, assigned, acceptBy, accepted,
-                    lease, seq, step, progress, due, end);
+                    lease, seq, finalStep, progress, due, end);
         }
     }
 

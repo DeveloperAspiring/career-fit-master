@@ -223,7 +223,11 @@ final class NetworkMaster {
                     registry.heartbeat(key,token,worker);
                     var receipt=dispatcher.report(key,token,report);
                     boolean accepted="ACCEPTED".equals(receipt.fields().get("decision"));
-                    System.out.println(stage+" "+report.kind()+" "+receipt.fields().get("decision"));
+                    System.out.println(stage+" "+report.kind()+" "+receipt.fields().get("decision")
+                            +(report.kind()==PrimaryMessage.Kind.ERROR
+                            ? " task="+report.fields().get("taskId")+" attempt="+report.fields().get("attemptId")
+                                +" epoch="+report.fields().get("leaseEpoch")+" reason="+PrimaryDispatcher.errorReason(report)
+                            : ""));
                     if(accepted && (report.kind()==PrimaryMessage.Kind.SUBMIT || report.kind()==PrimaryMessage.Kind.ERROR))
                         job=null;
                     send(out,Map.of("type","RECEIPT","wire",wire(receipt)));
