@@ -35,6 +35,7 @@ final class NetworkMaster {
     private final JdbcTemplate sql;
     private final ScheduledExecutorService timer=Executors.newScheduledThreadPool(6);
     private final Semaphore slots=new Semaphore(64);
+    private final CollectionInbox inbox;
     private long cursor;
 
     private static String env(String name) {
@@ -69,6 +70,7 @@ final class NetworkMaster {
         nodes=new WorkerRegistry(data,auth,ttl,grace);
         artifacts=new PrimaryArtifacts(root,root.resolve("vault"),python.toString(),Path.of("slave/primary"));
         primary=new PrimaryDispatcher(data,auth,timing,new Checkpoints.Config(policy,artifacts));
+        inbox=System.getenv("DART_WATCH_STORAGE")==null ? null : new CollectionInbox(sql,primary,root,System.getenv());
         recovery=new Recovery(primary,Set.of());
         secondary=new SecondaryMaster(data,auth,timing,policy,new SecondaryMaster.Runtime(root,python,
                 Path.of("scripts/secondary_host.py"),Path.of("slave/secondary/src")),ttl,grace);
@@ -134,6 +136,7 @@ final class NetworkMaster {
         every("VERIFY_PRIMARY",2,()->decisions("PRIMARY",recovery.verifyOpen(10,artifacts::verify)));
         every("VERIFY_SECONDARY",2,()->decisions("SECONDARY",secondary.verifyOpen(10)));
         every("QUEUE",3,()->{ try { enqueue(); } catch(IOException e) { throw new UncheckedIOException(e); } });
+        if(inbox!=null) every("WATCH",5,inbox::scan);
         every("PROJECTION",3,this::promote);
     }
 

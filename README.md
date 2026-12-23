@@ -78,7 +78,73 @@ try {
 ```
 
 4. B와 C의 실행 명령은 위와 같다. 실제 공시에서 Qwen 검토가 필요하면 B의 [로컬 Qwen 설정](https://github.com/DeveloperAspiring/career-fit-first-stage-preprocessing#readme)을 먼저 완료한다. C에서 `--models`는 다운로드한 모델 루트를 가리킨다.
-5. `serve`는 기존 DB의 대기 작업과 승인된 신규 바인딩을 처리한다. OpenDART 수집기를 시작하거나 데이터 사용 권한을 부여하지 않는다. A의 별도 PowerShell 창에서 다음 절에 따라 신규 작업을 요청한다.
+5. `serve`는 기존 DB의 대기 작업과 승인된 신규 바인딩을 처리한다. OpenDART 수집기를 시작하거나 데이터 사용 권한을 부여하지 않는다. 자동 수집 연동은 D절, 기존 바인딩 등록은 ‘승인된 작업 등록’ 절을 참조한다.
+
+### D. 수집기 DB 자동 감지로 상시 실행하기
+
+PC A에서 **C절의 실행 명령 대신** 아래 명령을 사용한다. 설치와 인증은 A절, 전용 DB와 인증 폴더는 C절과 동일하다. [수집기](https://github.com/DeveloperAspiring/career-fit-batch-api#readme)를 같은 PC의 이웃 폴더에 설치하고 수집기 창과 마스터 창을 분리한다. 수집기만 OpenDART 키를 보유한다. 슬레이브에 DB 접속 정보와 원문 폴더를 공유할 필요가 없다.
+
+1. PC A의 마스터 저장소 루트에서 실행한다. `DART_PRIMARY_MODEL`과 `DART_PRIMARY_WEIGHTS`는 B에서 실제로 쓰는 Qwen4 모델 ID와 GGUF 파일의 SHA-256이다. 아래 값은 시험에 사용한 모델 조합이다. 다른 파일이면 B에서 `(Get-FileHash -Algorithm SHA256 -LiteralPath "가중치 파일 경로").Hash.ToLowerInvariant()`로 확인한 값과 실제 모델 ID를 두 PC에 동일하게 지정한다.
+
+```powershell
+$env:DART_WATCH_STORAGE = [IO.Path]::GetFullPath((Join-Path $PWD "..\dart-storage"))
+New-Item -ItemType Directory -Path $env:DART_WATCH_STORAGE -Force | Out-Null
+$env:DART_PRIMARY_MODEL = "qwen4-35b-a3b-ud-iq3_xxs"
+$env:DART_PRIMARY_WEIGHTS = "65a93afc97bbe7e478f096e3528b52aa1e3719d4641347bfb87dc5354cb2b775"
+$env:DART_DB_NAME = Read-Host "전용 MySQL DB 이름"
+$env:DART_DB_PORT = "3306"
+$env:DART_DB_USER = Read-Host "마스터 MySQL 계정"
+try {
+    $env:DART_DB_PASSWORD = [Net.NetworkCredential]::new("", (Read-Host "MySQL 암호" -AsSecureString)).Password
+    .\.venv\Scripts\python.exe -B -u scripts/network.py serve
+} finally {
+    Remove-Item Env:DART_DB_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+2. 기동 시 `WATCH PRIMARY_BUNDLE`, `SECONDARY_PROFILE`, `LISTENING`을 확인한다. 마스터는 기본 1차 규칙 `{"rules":{}}`의 바이트 지문을 사용한다. 별도의 승인된 규칙이 있으면 실행 전에 `$env:DART_PRIMARY_RULES`에 그 JSON 파일의 절대 경로를 지정한다. 다음 SQL로 배포 상태를 확인한다.
+
+```sql
+SELECT stage, status, LOWER(HEX(bundle_hash)) AS fingerprint
+FROM dart_rule_release WHERE status='ACTIVE';
+```
+
+각 단계의 활성 지문이 기동 로그와 일치해야 한다. **이미 활성 규칙이 있다면 재등록하지 않는다.** 전용 신규 시험 DB에서 두 규칙이 모두 승인되고 활성 규칙이 없을 때만, DB 관리자가 기동 로그의 64자리 값을 각각 대입해 다음 예시를 사용할 수 있다. 자동 실행하는 SQL은 없다.
+
+```sql
+INSERT INTO dart_rule_release(stage,bundle_hash,bundle_ref,status,created_at,released_at) VALUES
+ ('PRIMARY',UNHEX('<WATCH PRIMARY_BUNDLE 값>'),'rules.json','ACTIVE',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)),
+ ('SECONDARY',UNHEX('<SECONDARY_PROFILE 값>'),'profile.json','ACTIVE',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));
+```
+
+3. PC B에서 [1차 실행 환경](https://github.com/DeveloperAspiring/career-fit-first-stage-preprocessing#readme)과 Qwen4의 로컬 OpenAI 호환 서버를 준비한다. 모델 ID와 가중치 지문은 1번에서 설정한 값과 일치시킨다. 인증이 필요한 경우 아래 명령 전에 `$env:STRATA_API_KEY`를 해당 PC에서만 주입한다.
+
+```powershell
+$env:PRIMARY_ENABLE_MODEL = "1"
+$env:PRIMARY_DISABLE_CACHE = "1"
+$env:STRATA_MODEL = "qwen4-35b-a3b-ud-iq3_xxs"
+$env:PRIMARY_WEIGHTS_HASH = "65a93afc97bbe7e478f096e3528b52aa1e3719d4641347bfb87dc5354cb2b775"
+$env:STRATA_PORT = "18432"
+python -B -u network_worker.py --config .\.credentials\primary.json
+```
+
+4. PC C에서 B절의 2차 명령으로 대기한다. [2차 설치 안내](https://github.com/DeveloperAspiring/career-fit-second-stage-preprocessing#readme)에 따라 전용 가상환경에서 `.\.venv\Scripts\python.exe -B -m secondary_ai doctor`와 `.\.venv\Scripts\python.exe -B -m secondary_ai.download --models .\models --verify-only`를 통과한 전용 폴더를 사용한다. 모델 외에 캐시나 추가 가중치가 섞인 공용 폴더는 검증을 통과하지 못할 수 있다.
+5. PC A의 별도 창에서 [수집기 README의 상시 수집 명령](https://github.com/DeveloperAspiring/career-fit-batch-api#readme)을 실행한다. 수집기의 `DART_STORAGE`는 마스터의 `DART_WATCH_STORAGE`와 같은 절대 경로다. 공시의 양 단계 정제 권한과 유효 기간을 갖춘 경우에만 수집기에 근거를 설정한다. 기존 단건 실행의 파일은 자동 감지 대상에서 제외한다.
+
+마스터는 5초마다 DB를 조회한다. `COMPLETE` 회차에서 `ACQUIRED`로 등록한 현행 원문과 유효한 권한 및 활성 규칙을 확인하고 수집 스냅샷과 ZIP을 검증한다. 검증된 원문에서 1차 입력을 만든 뒤 CP0을 등록한다. 작업 ID는 DB에서 발급한다. 이미 1차 작업이 존재하는 버전은 재시작해도 다시 만들지 않는다. 실패·보류 작업은 기존 복구 정책에 따른다. `WATCH PRIMARY READY` → `PRIMARY CP4 ADOPTED` → `SECONDARY READY` → `SECONDARY CP4 ADOPTED`를 확인한다. 이 경로에서는 수동 `enqueue`가 필요 없다.
+
+```sql
+SELECT r.receipt_no, r.state, v.rights_state, t.stage, t.status, t.failure_count,
+       t.input_result_id, x.id AS result_id, x.verification_state, x.validity
+FROM dart_report r
+JOIN dart_document_version v ON v.id=r.current_version_id
+LEFT JOIN dart_refinement_task t ON t.version_id=v.id AND t.is_current=1
+LEFT JOIN dart_refinement_result x ON x.task_id=t.id
+ORDER BY r.id DESC, t.id LIMIT 30;
+```
+
+- `WATCH PRIMARY_RELEASE_REQUIRED` 또는 `SECONDARY_RELEASE_REQUIRED`가 나오면 로그의 지문과 승인된 배포를 확인한다. `WATCH BLOCKED`는 해당 버전의 원문 경로·지문·메타데이터·권한을 확인한다. 다른 입력은 계속 처리하고 해당 버전은 60초 후 다시 확인한다.
+- 권한이 `UNKNOWN`이거나 회수·만료된 원문은 자동 배정하지 않는다. 서비스 게시와 의미 검토는 별도 절차다. DB·수집 저장소·마스터의 `runs\network`를 함께 보존한다. `DART_WATCH_STORAGE`를 설정하지 않으면 C절의 수동 등록 모드로 동작한다.
 
 ### 승인된 작업 등록
 
