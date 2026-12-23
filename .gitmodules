@@ -1,0 +1,6 @@
+[submodule "slave/primary"]
+	path = slave/primary
+	url = https://github.com/DeveloperAspiring/career-fit-first-stage-preprocessing.git
+[submodule "slave/secondary"]
+	path = slave/secondary
+	url = https://github.com/DeveloperAspiring/career-fit-second-stage-preprocessing.git
